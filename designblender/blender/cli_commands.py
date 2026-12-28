@@ -129,7 +129,9 @@ command("render", "delivery", "Save square review pictures of the cloth and flat
 command("export.sansar", "delivery", "Write and validate a Sansar V3 garment.",
         [param("path", "path", "Output GLB file."),
          param("facing", "string", "World direction of the front.", choices=FACING),
-         param("part_budget", "integer", "Warn above this many part triangles for this export. Defaults to the garment setting.")],
+         param("part_budget", "integer", "Warn above this many part triangles for this export. Defaults to the garment setting."),
+         param("body_gap_mm", "number", "Distance Sansar keeps from the body, 0.1 to 50. Defaults to the garment setting.", "mm"),
+         param("hold_facings", "boolean", "Hold edges sewn onto internal lines by shared points instead of stitches.")],
         "Schema version, particles, part triangles by item, garment and outfit, and GLB path.", "session fit export cloth.glb -Y",
         method=api.export_sansar, aliases=("export",), topic="exporting")
 

@@ -10,6 +10,8 @@ MAX_PARTICLES = 50_000
 MAX_TRIANGLES = 100_000
 MAX_PARTS = 256
 MAX_PART_TRIANGLES = 10_000
+MIN_BODY_GAP, MAX_BODY_GAP = .0001, .05  # contactDistance, meters
+DEFAULT_BODY_GAP = .002  # what readers use when the field is absent
 
 FIELDS = {
     'root': ('schemaVersion mesh particleCount fabrics pieces',
@@ -93,7 +95,7 @@ def metadata(ext):
             require(number(f[key], 0, high, path + '.' + key) > 0, f'{path}.{key}: use a positive value.')
         for key, low, high, default in (
                 ('bendWarp', 0, 1, 0), ('bendWeft', 0, 1, 0), ('friction', 0, 1, 0),
-                ('thickness', .0001, .05, .002), ('contactDistance', .0001, .05, .002),
+                ('thickness', .0001, .05, .002), ('contactDistance', MIN_BODY_GAP, MAX_BODY_GAP, DEFAULT_BODY_GAP),
                 ('poisson', 0, .49, 1 / 3), ('damping', 0, 100, 5)):
             number(f.get(key, default), low, high, path + '.' + key)
         require(1 - f.get('poisson', 1 / 3)**2 * f['stretchWeft'] / f['stretchWarp'] > 0,

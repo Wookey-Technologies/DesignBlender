@@ -707,7 +707,8 @@ stitch gap and checks for crossings between finished layers.
 Topstitching, buttons and transferred armature weights follow their own piece.
 
 [Sansar export](#sansar-export) keeps the two surfaces separate and records
-the stitch pairs and the gap between layers. A pocket sewn along its sides
+the stitch pairs and the gap between layers. **Hold Facings Without Stitches**
+joins them at shared points instead. A pocket sewn along its sides
 and bottom stays open at the top.
 
 You can simulate garments with pockets together with other garments. If a
@@ -2172,6 +2173,31 @@ another layer, export stops and names the pieces. Sewing that is still open
 keeps its stitch pairs. [Pockets sewn to internal lines](#pockets-loops-and-linings)
 keep the gap between the layers. Two seams can share a stitch at a corner.
 Export gives a fold priority there and warns if it cannot keep the full fold.
+
+Two settings near the top of **Sansar Export** control how the garment behaves
+in Sansar. They belong to the active garment and are saved in the `.blend`.
+You don't need to simulate again after changing them.
+
+- **Body Gap (mm)** is how far the cloth stays from the body, normally **2 mm**.
+  Raise it if skin shows through at the bust, shoulders or forearms. When
+  people wear several garments together, give each layer more room than the one
+  under it. Try 4 mm for a shirt and 8 mm for a jacket. The same distance keeps
+  the garment's own layers apart, so a large gap can puff out lapels and pockets.
+  At 2 mm the file leaves the setting out and Sansar uses its own 2 mm default.
+- **Hold Facings Without Stitches** is for a faced hem, lapel or cuff, a lining
+  or a pocket sewn to an internal line. A stitch there makes Sansar push the
+  whole garment away from the body, which can tangle layered cloth. With this
+  option on, the edge shares about every second point with the cloth beneath
+  it, and the seam has no stitches. The cloth with the line stays in place.
+  The sewn edge moves onto it at those points and can lift slightly between
+  them, which may show on a patch pocket. The option starts off.
+
+  Look at the messages after export. An edge that is still open keeps its
+  stitches. So does one whose points can't be shared without cloth crossing,
+  such as a tightly folded French cuff. More room between the layers or a
+  smaller **Particle Distance** can help. Fastened buttons, cloth tacks and
+  open sewing still use stitches, and one is enough to bring the effect back.
+  Export lists them.
 
 Each fastened button and [cloth tack](wind-and-tacks.md#export)
 uses the nearest cloth points for a stitch. The placket can still fold between

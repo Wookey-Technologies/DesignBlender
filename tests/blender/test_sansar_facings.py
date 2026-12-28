@@ -1,0 +1,229 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Hold sewn-on facings by shared points, and keep the body gap with the garment."""
+
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import MagicMock, patch
+
+import bpy
+import numpy as np
+
+import designblender
+from designblender.blender import sansar_export, shape_object, store
+from designblender.blender.delaunay import cdt
+from designblender.core import buttons, checks, meshing, sewing
+from designblender.core.document import Fabric, Span, new_garment
+from designblender.export import sansar_v3
+from pockets import coupon, line
+from samples import add_rectangle
+from sansar_file import Cloth
+
+
+def faced_hem(radius=None, spacing=.02):
+    """A panel with a strip turned up behind its bottom edge and sewn to a line."""
+    g = new_garment('Faced hem')
+    g.particle_distance = spacing
+    panel = add_rectangle(g, 'Shell', .4, .3)
+    strip = add_rectangle(g, 'Facing', .4, .06)
+    target = line(g, panel, [(0, .06), (.4, .06)])
+    sewing.add_seam(g, [Span(strip.outline[2].id, 1, 0)], [Span(panel.outline[0].id)])
+    inner = sewing.add_seam(g, [Span(strip.outline[0].id)], [Span(target.edges[0].id)])
+    mesh = meshing.build(g, cdt)
+    pos = np.column_stack((mesh.rest, np.zeros(len(mesh.rest))))
+    back = mesh.vertex_piece == 1
+    pos[back, 1] = .06 - mesh.rest[back, 1]
+    pos[back, 2] = np.where(pos[back, 1] > 1e-6, -mesh.chains[1].gap, 0)
+    if radius:
+        angle, reach = (pos[:, 0] - .2) / radius, radius + pos[:, 2]
+        pos = np.column_stack((reach * np.sin(angle), pos[:, 1], reach * np.cos(angle)))
+    return g, mesh, pos, inner
+
+
+def laid(kind, **options):
+    """A pocket, loop or lining resting on its panel at the sewing distance."""
+    g, mesh, pos = coupon(kind, **options)
+    pos[mesh.vertex_piece == 1, 2] = 1 + mesh.chains[0].gap
+    return g, mesh, pos
+
+
+def corners(cloth, key):
+    """One attribute per triangle corner, in an order both files share."""
+    result = {}
+    for prim in cloth.doc['meshes'][0]['primitives']:
+        attrs = prim['attributes']
+        values, rest, piece = (cloth.read(attrs[k]) for k in (key, '_SANSAR_REST', '_SANSAR_PIECE'))
+        for i, r, value in zip(piece, rest, values):
+            result[int(i), *r.tolist()] = value
+    return result
+
+
+class FacingTest(unittest.TestCase):
+    def setUp(self):
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        designblender.register()
+        self.addCleanup(designblender.unregister)
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    def show(self, g, mesh, pos):
+        root = store.create(bpy.context, g)
+        shape_object.show(root, mesh, pos)
+        bpy.context.scene.designblender.garment = root
+        return root
+
+    def export(self, root, **options):
+        path = self.folder / 'cloth.glb'
+        self.warnings = sansar_export.export(bpy.context, root, str(path), facing='+Y', **options)
+        self.data = path.read_bytes()
+        return Cloth(self.data)
+
+    def check_held(self, cloth, pieces=2):
+        """Independent of the exporter: rules for a surface that shares only points."""
+        faces = cloth.triangles
+        self.assertTrue((np.diff(np.sort(faces, axis=1), axis=1) > 0).all())
+        edges = np.sort(faces[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2), axis=1)
+        self.assertLessEqual(np.unique(edges, axis=0, return_counts=True)[1].max(), 2)
+        self.assertEqual(checks.check_cloth_crossings(cloth.positions, faces).count, 0)
+        self.assertFalse([s for s in cloth.extension.get('seams', ()) if s['kind'] == 'stitched'])
+        owned = [set(faces[cloth.triangle_piece == i].ravel()) for i in range(pieces)]
+        return owned
+
+    def test_faced_hem_has_no_stitches_and_keeps_both_surfaces(self):
+        for radius in (None, .15):
+            with self.subTest(radius=radius):
+                g, mesh, pos, inner = faced_hem(radius)
+                root = self.show(g, mesh, pos)
+                before = self.export(root)
+                self.assertIn('stitched', {s['kind'] for s in before.extension['seams']})
+                root.designblender_hold_facings = True
+                after = self.export(root)
+                self.assertFalse([w for w in self.warnings if 'stitch' in w])
+                shell, facing = self.check_held(after)
+                self.assertNotIn(inner.id, [s['id'] for s in after.extension['seams']])
+                # The hinge is a full weld. The inner edge shares about every second point.
+                chain = next(c for c in mesh.chains if c.gap)
+                hinge = len(next(c for c in mesh.chains if not c.gap).a)
+                shared = len(shell & facing) - hinge
+                self.assertGreaterEqual(shared, len(chain.a) // 2)
+                self.assertEqual(before.extension['particleCount'] - after.extension['particleCount'], shared)
+                # Flat pattern and texture coordinates do not move at all.
+                for key in ('TEXCOORD_0', '_SANSAR_REST'):
+                    old, new = corners(before, key), corners(after, key)
+                    self.assertEqual(old.keys(), new.keys())
+                    for corner in old:
+                        np.testing.assert_array_equal(old[corner], new[corner])
+                # The visible cloth keeps its shape and shading. The facing still points the other way.
+                for key in ('POSITION', 'NORMAL'):
+                    old, new = corners(before, key), corners(after, key)
+                    for corner in old:
+                        if corner[0] == 0:
+                            np.testing.assert_array_equal(old[corner], new[corner])
+                        elif key == 'NORMAL':
+                            self.assertGreater(old[corner] @ new[corner], .8)
+                bpy.data.objects.remove(root)
+
+    def test_off_writes_the_same_file_as_before(self):
+        for g, mesh, pos in (faced_hem()[:3], laid('pocket')):
+            root = self.show(g, mesh, pos)
+            self.export(root)
+            original = self.data
+            root.designblender_body_gap = 2
+            root.designblender_hold_facings = False
+            self.export(root)
+            self.assertEqual(self.data, original)
+            with patch.object(sansar_v3.sansar_v3_facings, 'hold', side_effect=AssertionError):
+                cloth = self.export(root)
+            self.assertNotIn('contactDistance', cloth.extension['fabrics'][0])
+
+    def test_pocket_loop_and_lining_line_hold_at_their_ends(self):
+        for kind in ('pocket', 'loop', 'lining'):
+            with self.subTest(kind=kind):
+                g, mesh, pos = laid(kind, spacing=.01)
+                cloth = self.export(self.show(g, mesh, pos), hold_facings=True)
+                panel, patch_ = self.check_held(cloth)
+                places = cloth.positions[sorted(panel & patch_)]
+                for chain in mesh.chains:
+                    distance = np.linalg.norm(places[:, None] - pos[chain.b][None], axis=2).min(axis=0)
+                    self.assertLess(distance[[0, -1]].max(), .011)
+                    self.assertGreaterEqual((distance < 1e-6).mean(), 1/3)
+                # The panel stays still while the sewn-on piece reaches down to it.
+                np.testing.assert_allclose(cloth.positions[sorted(panel), 2], 1, atol=1e-6)
+
+    def test_buttons_still_stitch_and_the_export_says_so(self):
+        g, mesh, pos, _ = faced_hem()
+        shell, strip = g.pieces
+        hole = buttons.add(g, shell.id, (.21, .2), buttonhole=True)
+        buttons.add(g, strip.id, (.2, .03), hole=hole.id, fastened=True)
+        cloth = self.export(self.show(g, mesh, pos), hold_facings=True)
+        stitched = [s['name'] for s in cloth.extension['seams'] if s['kind'] == 'stitched']
+        self.assertEqual(stitched, [strip.buttons[0].id])
+        self.assertTrue(any('still has stitches at ' + stitched[0] in w for w in self.warnings), self.warnings)
+
+    def test_open_facing_keeps_its_stitches(self):
+        g, mesh, pos, inner = faced_hem()
+        pos[mesh.vertex_piece == 1, 2] *= 4
+        cloth = self.export(self.show(g, mesh, pos), hold_facings=True)
+        self.assertIn((inner.id, 'stitched'), [(s['id'], s['kind']) for s in cloth.extension['seams']])
+        self.assertTrue(any('Shell' in w and 'still open' in w for w in self.warnings), self.warnings)
+
+    def test_a_layer_in_the_way_drops_only_the_joins_beside_it(self):
+        g, mesh, pos, _ = faced_hem()
+        extra = add_rectangle(g, 'Interlining', .05, .02)
+        mesh = meshing.build(g, cdt)
+        own = mesh.vertex_piece == 2
+        gap = mesh.chains[1].gap
+        # It lies between the two layers, right under the sewn line.
+        pos = np.concatenate((pos, np.column_stack((mesh.rest[own] + (.18, .045), np.full(own.sum(), -gap / 2)))))
+        cloth = self.export(self.show(g, mesh, pos), hold_facings=True)
+        shell, facing, _ = self.check_held(cloth, 3)
+        x = cloth.positions[sorted(shell & facing)]
+        x = np.sort(x[x[:, 1] > .05, 0])
+        self.assertFalse(((x > .175) & (x < .235)).any(), x)
+        self.assertGreater(len(x), 5)
+
+    def test_panel_and_file_chooser_show_both_settings(self):
+        g, mesh, pos, _ = faced_hem()
+        root = self.show(g, mesh, pos)
+        for cls in (sansar_export.DESIGNBLENDER_PT_sansar_export, sansar_export.DESIGNBLENDER_OT_export_sansar):
+            window = MagicMock()
+            cls.draw(window, bpy.context)
+            shown = [c.args for c in window.layout.box.return_value.prop.call_args_list]
+            for name in ('designblender_body_gap', 'designblender_hold_facings'):
+                self.assertIn((root, name), shown)
+                self.assertTrue(root.bl_rna.properties[name].description)
+
+    def test_body_gap_is_written_saved_and_undone(self):
+        g, mesh, pos, _ = faced_hem()
+        g.fabrics.append(Fabric(g.new_id('fabric'), 'Silk'))
+        g.pieces[1].fabric = g.fabrics[-1].id
+        root = self.show(g, mesh, pos)
+        text = root[store.PROPERTY]
+        self.assertEqual(root.designblender_body_gap, 2)
+        bpy.ops.ed.undo_push(message='Before')
+        root.designblender_body_gap = 4.2
+        root.designblender_hold_facings = True
+        bpy.ops.ed.undo_push(message='Body Gap')
+        cloth = self.export(root)
+        self.assertEqual([f['contactDistance'] for f in cloth.extension['fabrics']], [.0042, .0042])
+        self.assertEqual(root[store.PROPERTY], text)
+        blend = str(self.folder / 'saved.blend')
+        bpy.ops.wm.save_as_mainfile(filepath=blend)
+        name = root.name
+        bpy.ops.ed.undo()
+        self.assertEqual(bpy.data.objects[name].designblender_body_gap, 2)
+        self.assertFalse(bpy.data.objects[name].designblender_hold_facings)
+        bpy.ops.ed.redo()
+        self.assertAlmostEqual(bpy.data.objects[name].designblender_body_gap, 4.2, places=5)
+        bpy.ops.wm.read_factory_settings(use_empty=True)
+        bpy.ops.wm.open_mainfile(filepath=blend)
+        root = bpy.data.objects[name]
+        self.assertTrue(root.designblender_hold_facings)
+        self.assertEqual(self.export(root).extension['fabrics'][0]['contactDistance'], .0042)
+        # One export can use another gap without changing the garment's own.
+        self.assertEqual(self.export(root, body_gap=.008).extension['fabrics'][0]['contactDistance'], .008)
+        self.assertNotIn('contactDistance', self.export(root, body_gap=.002).extension['fabrics'][0])
+        self.assertAlmostEqual(root.designblender_body_gap, 4.2, places=5)
+        with self.assertRaisesRegex(sansar_export.ExportError, '0.1 to 50 mm'):
+            self.export(root, body_gap=.06)

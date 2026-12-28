@@ -536,4 +536,10 @@ class LauncherTest(unittest.TestCase):
         garment, = report["garments"]
         self.assertEqual(garment["budget"], 1)
         self.assertEqual((garment["triangles"], report["total"], garment["items"]), (0, 0, []))
+        self.invoke("session", "fit", "export", "jacket.glb", "-Y", "--body-gap-mm", "8", "--hold-facings")
+        for name, gap in (("shirt", None), ("jacket", .008)):
+            cloth = sansar_v3_check.check((self.folder / (name + ".glb")).read_bytes())["extensions"]["SANSAR_cloth"]
+            self.assertEqual({f.get("contactDistance") for f in cloth["fabrics"]}, {gap})
+        self.invoke("session", "fit", "export", "far.glb", "-Y", "--body-gap-mm", "60", status=2)
+        self.assertFalse((self.folder / "far.glb").exists())
         self.assertIn("help", self.invoke("new", "missing", status=2)["problems"][0]["fix"])

@@ -394,7 +394,7 @@ def render(views=("front", "side", "back", "three_quarter", "pattern"), size=800
 
 
 @_call
-def export_sansar(path, facing, part_budget=None):
+def export_sansar(path, facing, part_budget=None, body_gap_mm=None, hold_facings=None):
     context, root = bpy.context, _root()
     obj = shape_object.find(root)
     record = drape_record.read(obj.data) if obj else None
@@ -413,8 +413,14 @@ def export_sansar(path, facing, part_budget=None):
     path = Path(path).expanduser().resolve()
     if part_budget is not None and (type(part_budget) is not int or part_budget < 0):
         raise ValueError("Use a whole number of part triangles, zero or more")
+    if body_gap_mm is not None and type(body_gap_mm) not in (int, float):
+        raise ValueError("Use a number of millimeters for the body gap")
+    if hold_facings is not None and type(hold_facings) is not bool:
+        raise ValueError("Use true or false for hold_facings")
     parts = {}
-    warnings = sansar_export.export(context, root, str(path), facing=facing, part_budget=part_budget, part_report=parts)
+    warnings = sansar_export.export(context, root, str(path), facing=facing, part_budget=part_budget, part_report=parts,
+                                    body_gap=None if body_gap_mm is None else body_gap_mm / 1000,
+                                    hold_facings=hold_facings)
     ext = sansar_v3_check.check(path.read_bytes())["extensions"]["SANSAR_cloth"]
     return _reply(dict(schema_version=ext["schemaVersion"], particles=ext["particleCount"], part_triangles=parts),
                   warnings=warnings, artifacts=[str(path)])

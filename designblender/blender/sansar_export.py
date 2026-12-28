@@ -10,7 +10,7 @@ import tempfile
 import tomllib
 
 import bpy
-from bpy.props import EnumProperty, IntProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Vector
@@ -20,6 +20,7 @@ import numpy as np
 from ..core import buttons, colorways, document, layers, meshing, placement
 from ..export import sansar, sansar_glb, sansar_v3, texture_bake
 from ..export.sansar import ExportError
+from ..export.sansar_v3_schema import DEFAULT_BODY_GAP, MAX_BODY_GAP, MIN_BODY_GAP
 from . import body, colorway_tools, drape_record, sansar_choices, sansar_light, sansar_meshes, sansar_textures, shape_object, state, store
 
 
@@ -121,12 +122,15 @@ def _export_render_glb(context, welded, parts=(), tangents=False):
     temp_obj = None
     linked = False
     try:
-        n, m = len(welded.positions), len(welded.triangles)
+        particles, triangles = welded.render_particles, welded.render_triangles
+        if particles is None:
+            particles, triangles = np.arange(len(welded.positions)), welded.triangles
+        n, m = len(particles), len(triangles)
         temp_mesh.vertices.add(n)
-        temp_mesh.vertices.foreach_set("co", welded.positions.ravel().astype(np.float32))
+        temp_mesh.vertices.foreach_set("co", welded.positions[particles].ravel().astype(np.float32))
         temp_mesh.loops.add(3 * m)
         temp_mesh.polygons.add(m)
-        temp_mesh.loops.foreach_set("vertex_index", welded.triangles.ravel().astype(np.int32))
+        temp_mesh.loops.foreach_set("vertex_index", triangles.ravel().astype(np.int32))
         temp_mesh.polygons.foreach_set("loop_start", np.arange(0, 3 * m, 3, dtype=np.int32))
         temp_mesh.polygons.foreach_set("loop_total", np.full(m, 3, dtype=np.int32))
         temp_mesh.polygons.foreach_set("use_smooth", np.ones(m, dtype=bool))
@@ -138,7 +142,7 @@ def _export_render_glb(context, welded, parts=(), tangents=False):
         uv_layer = temp_mesh.uv_layers.new(name="UVMap")
         uv_layer.data.foreach_set("uv", welded.corner_uvs.ravel().astype(np.float32))
         ids = temp_mesh.attributes.new(sansar_glb.PARTICLE_ATTRIBUTE, "FLOAT", "POINT")
-        ids.data.foreach_set("value", np.arange(n, dtype=np.float32))
+        ids.data.foreach_set("value", particles.astype(np.float32))
         temp_mesh.update(calc_edges=True)
         temp_mesh.validate()
 
@@ -234,9 +238,11 @@ def _write_atomic(filepath, data, *, overwrite=True):
 
 
 def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
-           texture_size=2048, report=None, colorway=None, *, overwrite=True, part_budget=None, part_report=None):
+           texture_size=2048, report=None, colorway=None, *, overwrite=True, part_budget=None, part_report=None,
+           body_gap=None, hold_facings=None):
     """Export the garment under `root` to `filepath` as a verified Sansar GLB.
 
+    `body_gap` is in meters. Left at None, it and `hold_facings` follow the garment's settings.
     Returns a list of user-facing warnings. Raises ExportError on any failure.
     """
     if context.mode != "OBJECT" or (context.active_object is not None and context.active_object.mode != "OBJECT"):
@@ -276,12 +282,19 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
     if det < 0:
         mesh = replace(mesh, triangles=mesh.triangles[:, [0, 2, 1]])
 
+    if body_gap is None:
+        body_gap = root.designblender_body_gap / 1000
+    body_gap = round(body_gap, 7)  # drop the property's float32 tail
+    if hold_facings is None:
+        hold_facings = root.designblender_hold_facings
     bounds = {}
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh, bounds=bounds)
     try:
         record, _ = read_body_record(root)
         welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,
-                                  material_sections=textured, body=record)
+                                  material_sections=textured, body=record,
+                                  body_gap=None if body_gap == DEFAULT_BODY_GAP else body_gap,
+                                  hold_facings=hold_facings)
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     _check_fasteners(context, garment, welded, facing)
@@ -373,6 +386,15 @@ def _source_note(layout, context):
     box.label(text="Opacity clips at 50%")
 
 
+def _fit_settings(layout, context):
+    root = state.root(context)
+    if root is None:
+        return
+    box = layout.box()
+    box.prop(root, 'designblender_body_gap')
+    box.prop(root, 'designblender_hold_facings')
+
+
 def _part_budget(layout, context):
     root = state.root(context)
     if root is None:
@@ -455,6 +477,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
     def draw(self, context):
         layout = self.layout
         _source_note(layout, context)
+        _fit_settings(layout, context)
         sansar_choices.draw(layout, context)
         _part_budget(layout, context)
         layout.use_property_split = True
@@ -494,6 +517,7 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
         layout = self.layout
         layout.prop(context.scene.designblender, "garment", text="")
         _source_note(layout, context)
+        _fit_settings(layout, context)
         sansar_choices.draw(layout, context)
         _part_budget(layout, context)
         layout.use_property_split = True
@@ -517,6 +541,18 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_sansar = PointerProperty(type=SansarExportSettings)
+    bpy.types.Object.designblender_body_gap = FloatProperty(
+        name='Body Gap (mm)',
+        description='How far this garment stays from the body in Sansar. Raise it if skin shows through, '
+                    'and give outer layers more than the ones underneath. It also keeps the garment\'s own '
+                    'layers apart, so a large gap can puff out lapels and pockets',
+        min=MIN_BODY_GAP * 1000, max=MAX_BODY_GAP * 1000, soft_max=15, default=DEFAULT_BODY_GAP * 1000,
+        step=50, precision=1)
+    bpy.types.Object.designblender_hold_facings = BoolProperty(
+        name='Hold Facings Without Stitches',
+        description='Attach hems, lapel facings and pockets that are sewn onto an internal line by sharing '
+                    'about every second point with the cloth beneath. Stitches can tangle layered cloth in Sansar',
+        default=False)
     bpy.types.Object.designblender_part_budget = IntProperty(
         name='Part Budget', description='Warn above this many 3D part triangles on this garment',
         min=0, default=4000, soft_max=10000)
@@ -541,6 +577,8 @@ def unregister():
     del bpy.types.Mesh.designblender_light_mesh
     del bpy.types.Object.designblender_button_sides
     del bpy.types.Object.designblender_part_budget
+    del bpy.types.Object.designblender_hold_facings
+    del bpy.types.Object.designblender_body_gap
     del bpy.types.Scene.designblender_sansar
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)
