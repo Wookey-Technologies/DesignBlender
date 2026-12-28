@@ -81,6 +81,8 @@ class PresetsTest(unittest.TestCase):
         self.assertEqual(len(grouped), 30)
         self.assertEqual(set(fabric_presets.ROUGHNESS), set(grouped))
         self.assertTrue(all(0 < r <= 1 for r in fabric_presets.ROUGHNESS.values()))
+        self.assertLessEqual(set(fabric_presets.METALLIC), set(grouped))
+        self.assertTrue(all(0 < m <= 1 for m in fabric_presets.METALLIC.values()))
 
 
 class FabricOperationsTest(unittest.TestCase):

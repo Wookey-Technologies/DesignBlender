@@ -278,10 +278,12 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
 
     bounds = {}
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh, bounds=bounds)
+    # Plain garments join fabrics of one color. A metallic one needs its own material, but no images.
+    by_fabric = textured or any(look.metallic for look in looks)
     try:
         record, _ = read_body_record(root)
         welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,
-                                  material_sections=textured, body=record)
+                                  material_sections=by_fabric, body=record)
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     _check_fasteners(context, garment, welded, facing)
@@ -306,13 +308,16 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         except ValueError as error:
             raise ExportError(str(error)) from error
     gltf, binary = _export_render_glb(context, welded, parts, tangents=any(look.has_normal() for look in looks))
-    if atlas is not None:
+    if by_fabric:
         # A single fabric can cover both puckered and plain pieces.
         sections = []
         for i in range(len(welded.materials)):
             indices = np.unique(mesh.triangle_piece[welded.triangle_material == i])
             sections.append(max((looks[j] for j in indices), key=lambda look: (bool(look.details), look.has_normal())))
-        gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
+        if atlas is not None:
+            gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
+        else:
+            texture_bake.finishes(gltf, sections)
     try:
         data = sansar_v3.finish_glb(
             welded,

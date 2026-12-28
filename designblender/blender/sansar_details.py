@@ -228,5 +228,5 @@ def collect(root, garment, looks, warnings, mesh=None, *, bounds=None):
             mat = colorway_look.material(root, fabric, garment.current_colorway)
             node = fabric_look.node(mat, fabric_look.SURFACE)
             rough = node.inputs['Roughness'].default_value if node else .8
-            colors = np.tile((*trim.color, rough, 0.), (len(mesh.faces), 1))
+            colors = np.tile((*trim.color, rough, fabric_look.metallic(mat)), (len(mesh.faces), 1))
             looks[path.piece].details.append(_polygons(mesh.positions, mesh.faces, colors))

@@ -60,7 +60,7 @@ A new editor starts with **Select Piece**. Click to select a piece or
 Shift-click to add or remove it. The right sidebar opens with **N**; choose **Pattern**
 for **Garment** and its fixed **Selected Item** inspector. Select a piece, point,
 edge, seam or graphic to change what that inspector edits. Use **Fabric** for
-presets, color, textures and roughness. Open **Surface Images and Back** for
+presets, color, textures, roughness and metallic. Open **Surface Images and Back** for
 [scanned fabrics and linings](reference.md#scanned-fabrics-and-linings) or
 **Fabric behavior** for physical settings. **Details** holds **Graphics / Logos** and **Topstitching**.
 **Pattern Files** is in the editor header.

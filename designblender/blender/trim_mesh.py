@@ -8,6 +8,7 @@ _HAS = 'designblender_has_trim'
 _MATERIALS = 'designblender_trim_materials'
 _COLORS = 'designblender_trim_colors'
 _SLOTS = 'designblender_trim_slots'
+_METALLIC = 'designblender_trim_metallic'
 NAME = 'Piping and Binding'
 ROUGHNESS = .8
 SHARED = False
@@ -64,6 +65,7 @@ def new_material(root, sid, name):
     graphic_look.refresh(root, garment, mat, set(), [])
     mat.name = name
     mat['designblender_trim_fabric'] = fid
+    mat[_METALLIC] = fabric_look.metallic(source)
     return mat
 
 
@@ -84,6 +86,12 @@ def update_material(root, sid, mat):
         plain = surface.inputs['Roughness'].default_value
         if target.inputs['Roughness'].default_value != plain:
             fabric_look.set_roughness(mat, plain)
+        # Follow the fabric only when it changes, so a cord made metal by hand
+        # in an older file keeps its look.
+        metallic = fabric_look.metallic(source)
+        if mat.get(_METALLIC, 0.) != metallic:
+            fabric_look.set_metallic(mat, metallic)
+            mat[_METALLIC] = metallic
         if fabric_maps.different_back(mat) != fabric_maps.different_back(source):
             fabric_maps.set_back(mat, fabric_maps.different_back(source))
         for key in fabric_maps.slots(source)[1:]:

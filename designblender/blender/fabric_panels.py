@@ -9,7 +9,6 @@ from bpy.props import BoolProperty, EnumProperty, FloatProperty, FloatVectorProp
 from bpy.types import Operator, Panel, PropertyGroup
 
 from ..core import curves, document, editing, fabrics
-from ..core.fabric_presets import ROUGHNESS
 from . import colorway_look, fabric_library, fabric_look, fabric_maps, fabric_solid, pattern_editor, seam_view, state, store
 from .field_edit import Edit, FieldEdit, normalized
 
@@ -221,10 +220,14 @@ def _look_material():
 
 
 def _look_property(field, **options):
+    plain = field in ("roughness", "metallic")  # a single input of the surface
+
     def read(mat):
         if field == "roughness":
             node = fabric_look.node(mat, fabric_look.SURFACE)
             return node.inputs["Roughness"].default_value if node else 0.8
+        if field == "metallic":
+            return fabric_look.metallic(mat)
         return fabric_look.width(mat) * 1000
 
     def setter(self, value):
@@ -237,13 +240,13 @@ def _look_property(field, **options):
         if normalized(read(mat)) == normalized(value):
             return
         mat = fabric_look.ensure(root, fabric)
-        name = fabric_look.SURFACE if field == "roughness" else fabric_look.MAPPING
+        name = fabric_look.SURFACE if plain else fabric_look.MAPPING
         node = fabric_look.node(mat, name)
         if node is None:
             return
-        socket = node.inputs["Roughness" if field == "roughness" else "Scale"]
+        socket = node.inputs[field.title() if plain else "Scale"]
         current = socket.default_value
-        snapshot = current if field == "roughness" else tuple(current)
+        snapshot = current if plain else tuple(current)
         stamp = root.session_uid, mat.session_uid, normalized(snapshot)
         key = context.window.as_pointer(), root.session_uid, fabric.id, field
         _field_edit = _field_edit.continuing(key, stamp) if _field_edit else None
@@ -252,7 +255,7 @@ def _look_property(field, **options):
             _forget_field_edit()
         else:
             original = _field_edit or FieldEdit(key, normalized(read(mat)), snapshot, stamp)
-            if field == "roughness":
+            if plain:
                 socket.default_value = value
             else:
                 fabric_look.set_width(mat, value / 1000)
@@ -488,6 +491,9 @@ def _edge_length_property(**options):
 _properties.update(
     fabric_roughness=_look_property("roughness", name="Roughness", min=0, max=1,
                                     step=1, precision=2),
+    fabric_metallic=_look_property("metallic", name="Metallic", min=0, max=1, step=1, precision=2,
+        description="Tint the reflections with the fabric's color. Try 0.5 for satin and 1 for foil. "
+                    "Applies to both sides"),
     fabric_texture_width=_look_property("width", name="Texture Width (mm)", min=0.01,
                                         soft_min=1, soft_max=1000, step=100, precision=1),
     fabric_different_back=BoolProperty(name="Different Back", set=_set_back,
@@ -702,7 +708,7 @@ class _LibraryCommand(_GarmentCommand):
         root = state.root(context)
         if not self.saved:
             fabric = self.bring_preset(context, garment)
-            fabric_look.set_roughness(fabric_look.ensure(root, fabric), ROUGHNESS[self.preset])
+            fabric_look.set_preset(fabric_look.ensure(root, fabric), self.preset)
             return
         try:
             name, values, mat, warnings = fabric_library.load(self.saved)
@@ -895,6 +901,10 @@ class DESIGNBLENDER_PT_fabric(Panel):
             row = layout.row()
             row.enabled = mat is None or fabric_look.node(mat, fabric_look.SURFACE) is not None
             seam_view.labels_prop(row, context, settings, "fabric_roughness")
+        row = layout.row()
+        socket = fabric_look.metallic_input(mat)
+        row.enabled = mat is None or bool(socket and not socket.is_linked)
+        seam_view.labels_prop(row, context, settings, "fabric_metallic")
         _image_row(layout, context, mat, "texture")
         row = layout.row()
         row.enabled = mat is None or fabric_look.node(mat, fabric_look.MAPPING) is not None

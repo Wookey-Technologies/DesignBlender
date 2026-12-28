@@ -15,7 +15,7 @@ from designblender.blender import (colorway_look, fabric_library as library, fab
                                    fabric_look as look, fabric_panels, fabric_swatch, graphic_look, sansar_export,
                                    shape_object, state, store)
 from designblender.core import colorways, document, fabrics, sizes
-from designblender.core.fabric_presets import GROUPS, ROUGHNESS
+from designblender.core.fabric_presets import GROUPS, METALLIC, ROUGHNESS
 from measure_fabric_drape import ORDER, PLATE, RADIUS, coefficient, drape, starting_shape
 from samples import two_panels
 
@@ -75,6 +75,7 @@ class FabricLibraryTest(unittest.TestCase):
         s = bpy.context.scene.designblender_fabric
         s.fabric_color, s.fabric_density, s.fabric_friction = (.1, .2, .3), .31, .42
         s.fabric_roughness = .25
+        s.fabric_metallic = .35
         mat = look.material(self.root, self.active.id)
         look.set_image(mat, self.print_image())
         look.set_width(mat, .07)
@@ -94,6 +95,7 @@ class FabricLibraryTest(unittest.TestCase):
             self.assertAlmostEqual(getattr(fabric, key), value, places=6)
         np.testing.assert_allclose(fabric.color, (.1, .2, .3), atol=1e-6)
         self.assertAlmostEqual(look.node(mat, look.SURFACE).inputs["Roughness"].default_value, .25)
+        self.assertAlmostEqual(look.metallic(mat), .35)
         self.assertAlmostEqual(look.width(mat), .07, places=5)
         self.assertAlmostEqual(mat.node_tree.nodes["Value"].outputs[0].default_value, .63)
 
@@ -516,11 +518,13 @@ class FabricLibraryTest(unittest.TestCase):
         mat = look.material(self.root, self.active.id)
         read = lambda: look.node(mat, look.SURFACE).inputs["Roughness"].default_value
         self.assertAlmostEqual(read(), ROUGHNESS["Silk Satin"])
+        self.assertAlmostEqual(look.metallic(mat), METALLIC["Silk Satin"])
         image = self.print_image()
         look.set_image(mat, image)
         ops.apply_fabric_preset(preset="Fleece")
         self.assertEqual(look.material(self.root, self.active.id), mat)
         self.assertAlmostEqual(read(), ROUGHNESS["Fleece"])
+        self.assertEqual(look.metallic(mat), 0)
         self.assertEqual(look.node(mat, look.TEXTURE).image, image)
         np.testing.assert_allclose(look.node(mat, look.TINT).inputs[1].default_value[:3],
                                    fabrics.PRESETS["Fleece"]["color"], atol=1e-6)

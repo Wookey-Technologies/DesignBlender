@@ -7,7 +7,7 @@ from bpy.app.handlers import persistent
 from mathutils import Euler
 
 from ..core import document, fabrics
-from ..core.fabric_presets import DEFAULT_ROUGHNESS
+from ..core.fabric_presets import DEFAULT_ROUGHNESS, METALLIC, ROUGHNESS
 from . import graphic_look, shape_object, store
 
 image_for_graphic = graphic_look.image_for_graphic
@@ -138,6 +138,29 @@ def set_roughness(mat, value):
         from . import fabric_maps
         surface.inputs["Roughness"].default_value = value
         fabric_maps.sync_roughness(mat)
+
+
+def metallic_input(mat):
+    surface = node(mat, SURFACE)
+    return surface.inputs.get("Metallic") if surface else None
+
+
+def metallic(mat):
+    """The plain Metallic value. Nodes linked in the Shader Editor replace it."""
+    socket = metallic_input(mat)
+    return socket.default_value if socket and not socket.is_linked else 0.
+
+
+def set_metallic(mat, value):
+    socket = metallic_input(mat)
+    if socket:
+        socket.default_value = value
+
+
+def set_preset(mat, name):
+    """Give the surface the shine of a built-in fabric."""
+    set_roughness(mat, ROUGHNESS[name])
+    set_metallic(mat, METALLIC.get(name, 0.))
 
 
 def mapping(mat):

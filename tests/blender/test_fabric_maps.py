@@ -350,6 +350,25 @@ class FabricMapsTest(unittest.TestCase):
         self.assertIsNone(maps.image(mat, 'normal'))
         self.assertFalse(maps.different_back(mat))
 
+    def test_metallic_reaches_the_trim_and_marks_the_game_asset_old(self):
+        trims.add_trim(self.g, [self.g.pieces[0].outline[0].id], kind='binding')
+        store.save(self.root, self.g)
+        trim_mesh.refresh(self.root)
+        mat = trim_mesh.find(self.root).data.materials[0]
+        plain = maps.signature(self.mat)
+        # A cord made metal by hand keeps its look until the fabric's value changes.
+        del mat[trim_mesh._METALLIC]
+        fabric_look.set_metallic(mat, .9)
+        trim_mesh.refresh(self.root)
+        self.settings.fabric_roughness = .35
+        self.assertAlmostEqual(fabric_look.metallic(mat), .9)
+        self.settings.fabric_metallic = .45
+        self.assertAlmostEqual(fabric_look.metallic(mat), .45)
+        self.assertNotEqual(maps.signature(self.mat)[2:], plain[2:])
+        self.settings.fabric_metallic = 0
+        self.assertEqual(fabric_look.metallic(mat), 0)
+        self.assertEqual(maps.signature(self.mat)[2:], plain[2:])
+
     def test_sansar_clips_only_the_masked_fabric(self):
         self.settings.fabric_different_back = True
         for slot in maps.CHANNELS:

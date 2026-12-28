@@ -129,7 +129,7 @@ and the cloth settles again under its own weight. Only the plate stays
 fixed. We count the pixels of cloth outside the disk in a 600 × 600
 overhead view. A gap over the plate has no effect on the count.
 
-The pictures show each fabric's color and roughness under fixed lights.
+The pictures show each fabric's color, roughness and metallic under fixed lights.
 Ordinary garments use time steps so they can move while you work. A
 two-second snapshot can show a very different order. See the
 [strip measurements](../native/DRAPE.md).
