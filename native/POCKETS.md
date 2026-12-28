@@ -66,7 +66,7 @@ are refused as before. If the cuff is a loop but the sleeve's long sides are
 not sewn, only one side closes and the run is still refused.
 
 On a level arm (`cuffed_sleeve` in `tests/pockets.py`), after 5 seconds of
-sewing and 15 seconds under gravity, Windows x64, one thread:
+sewing and 15 seconds under gravity, Windows x64, eight solver threads:
 
 | Spacing | Inner seam | Stretch at the join | Largest stitch error (mm) | Crossings |
 | ---: | --- | ---: | ---: | ---: |
