@@ -11,7 +11,7 @@ import tempfile
 import tomllib
 
 import bpy
-from bpy.props import EnumProperty, IntProperty, PointerProperty, StringProperty
+from bpy.props import BoolProperty, EnumProperty, FloatProperty, IntProperty, PointerProperty, StringProperty
 from bpy.types import Operator, Panel, PropertyGroup
 from bpy_extras.io_utils import ExportHelper
 from mathutils import Vector
@@ -22,6 +22,7 @@ from ..core import buttons, colorways, document, layers, meshing, placement
 from ..core.fabric_presets import DEFAULT_ROUGHNESS
 from ..export import sansar, sansar_glb, sansar_v3, texture_bake
 from ..export.sansar import ExportError
+from ..export.sansar_v3_schema import DEFAULT_BODY_GAP, MAX_BODY_GAP, MIN_BODY_GAP
 from . import body, colorway_tools, drape_record, sansar_choices, sansar_light, sansar_meshes, sansar_textures, shape_object, state, store
 
 
@@ -163,12 +164,15 @@ def _export_render_glb(context, welded, parts=(), tangents=False):
     temp_obj = None
     linked = False
     try:
-        n, m = len(welded.positions), len(welded.triangles)
+        particles, triangles = welded.render_particles, welded.render_triangles
+        if particles is None:
+            particles, triangles = np.arange(len(welded.positions)), welded.triangles
+        n, m = len(particles), len(triangles)
         temp_mesh.vertices.add(n)
-        temp_mesh.vertices.foreach_set("co", welded.positions.ravel().astype(np.float32))
+        temp_mesh.vertices.foreach_set("co", welded.positions[particles].ravel().astype(np.float32))
         temp_mesh.loops.add(3 * m)
         temp_mesh.polygons.add(m)
-        temp_mesh.loops.foreach_set("vertex_index", welded.triangles.ravel().astype(np.int32))
+        temp_mesh.loops.foreach_set("vertex_index", triangles.ravel().astype(np.int32))
         temp_mesh.polygons.foreach_set("loop_start", np.arange(0, 3 * m, 3, dtype=np.int32))
         temp_mesh.polygons.foreach_set("loop_total", np.full(m, 3, dtype=np.int32))
         temp_mesh.polygons.foreach_set("use_smooth", np.ones(m, dtype=bool))
@@ -180,7 +184,7 @@ def _export_render_glb(context, welded, parts=(), tangents=False):
         uv_layer = temp_mesh.uv_layers.new(name="UVMap")
         uv_layer.data.foreach_set("uv", welded.corner_uvs.ravel().astype(np.float32))
         ids = temp_mesh.attributes.new(sansar_glb.PARTICLE_ATTRIBUTE, "FLOAT", "POINT")
-        ids.data.foreach_set("value", np.arange(n, dtype=np.float32))
+        ids.data.foreach_set("value", particles.astype(np.float32))
         temp_mesh.update(calc_edges=True)
         temp_mesh.validate()
 
@@ -228,6 +232,13 @@ def _export_render_glb(context, welded, parts=(), tangents=False):
             view_layer.objects.active = None
 
 
+def _skin(context, target):
+    try:
+        return body.read(context, target)
+    except body.BodyError as error:
+        raise ExportError(f"Could not check stitches against {target.name}. {error}") from error
+
+
 def _check_fasteners(context, garment, welded, facing):
     """Check the actual button and tack stitches in the body's world space."""
     target = context.scene.designblender.body
@@ -238,10 +249,7 @@ def _check_fasteners(context, garment, welded, facing):
     stitches = [s for s in welded.extension.get('seams', ()) if s['kind'] == 'stitched' and s['id'] in names]
     if not stitches:
         return
-    try:
-        skin = body.read(context, target)
-    except body.BodyError as error:
-        raise ExportError(f"Could not check stitches against {target.name}. {error}") from error
+    skin = _skin(context, target)
     tree = BVHTree.FromPolygons(skin.positions.tolist(), skin.triangles.tolist(), all_triangles=True)
     points = welded.positions.astype(np.float32)
     points[:, :2] = points[:, :2] @ sansar.facing_axes(facing)
@@ -278,9 +286,11 @@ def _write_atomic(filepath, data, *, overwrite=True):
 
 
 def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
-           texture_size=2048, report=None, colorway=None, *, overwrite=True, part_budget=None, part_report=None):
+           texture_size=2048, report=None, colorway=None, *, overwrite=True, part_budget=None, part_report=None,
+           body_gap=None, hold_without_stitches=None):
     """Export the garment under `root` to `filepath` as a verified Sansar GLB.
 
+    `body_gap` is in meters. Left at None, it and `hold_without_stitches` follow the garment's settings.
     Returns a list of user-facing warnings. Raises ExportError on any failure.
     """
     if context.mode != "OBJECT" or (context.active_object is not None and context.active_object.mode != "OBJECT"):
@@ -320,14 +330,24 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
     if det < 0:
         mesh = replace(mesh, triangles=mesh.triangles[:, [0, 2, 1]])
 
+    if body_gap is None:
+        body_gap = root.designblender_body_gap / 1000
+    body_gap = round(body_gap, 7)  # drop the property's float32 tail
+    if hold_without_stitches is None:
+        hold_without_stitches = root.designblender_hold_without_stitches
     bounds = {}
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh, bounds=bounds)
     # Fabrics with the default finish are joined by color. Another finish needs its own material, but no images.
     by_fabric = textured or any(look.metallic or not np.isclose(look.roughness, DEFAULT_ROUGHNESS) for look in looks)
     try:
         record, _ = read_body_record(root)
+        target = context.scene.designblender.body
+        skin = _skin(context, target) if hold_without_stitches and target is not None else None
         welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,
-                                  material_sections=by_fabric, body=record)
+                                  material_sections=by_fabric, body=record,
+                                  body_gap=None if body_gap == DEFAULT_BODY_GAP else body_gap,
+                                  hold_without_stitches=hold_without_stitches,
+                                  skin=skin and (skin.positions, skin.triangles))
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     _check_fasteners(context, garment, welded, facing)
@@ -422,6 +442,15 @@ def _source_note(layout, context):
     box.label(text="Opacity clips at 50%")
 
 
+def _fit_settings(layout, context):
+    root = state.root(context)
+    if root is None:
+        return
+    box = layout.box()
+    box.prop(root, 'designblender_body_gap')
+    box.prop(root, 'designblender_hold_without_stitches')
+
+
 def _part_budget(layout, context):
     root = state.root(context)
     if root is None:
@@ -504,6 +533,7 @@ class DESIGNBLENDER_OT_export_sansar(Operator, ExportHelper):
     def draw(self, context):
         layout = self.layout
         _source_note(layout, context)
+        _fit_settings(layout, context)
         sansar_choices.draw(layout, context)
         _part_budget(layout, context)
         layout.use_property_split = True
@@ -543,6 +573,7 @@ class DESIGNBLENDER_PT_sansar_export(Panel):
         layout = self.layout
         layout.prop(context.scene.designblender, "garment", text="")
         _source_note(layout, context)
+        _fit_settings(layout, context)
         sansar_choices.draw(layout, context)
         _part_budget(layout, context)
         layout.use_property_split = True
@@ -566,6 +597,19 @@ def register():
     for cls in _CLASSES:
         bpy.utils.register_class(cls)
     bpy.types.Scene.designblender_sansar = PointerProperty(type=SansarExportSettings)
+    bpy.types.Object.designblender_body_gap = FloatProperty(
+        name='Body Gap (mm)',
+        description='How far this garment stays from the body in Sansar. Raise it if skin shows through, '
+                    'and give outer layers more than the ones underneath. It also keeps the garment\'s own '
+                    'layers apart, so a large gap can puff out lapels and pockets',
+        min=MIN_BODY_GAP * 1000, max=MAX_BODY_GAP * 1000, soft_max=15, default=DEFAULT_BODY_GAP * 1000,
+        step=50, precision=1)
+    bpy.types.Object.designblender_hold_without_stitches = BoolProperty(
+        name='Hold Without Stitches',
+        description='Hold facings, hems, linings and pockets sewn onto an internal line, and cloth tacks with no '
+                    'thread length, by shared points of cloth. Even one stitch can tangle layered cloth in Sansar. '
+                    'Fastened buttons, tacks with thread and open seams stay stitched',
+        default=False)
     bpy.types.Object.designblender_part_budget = IntProperty(
         name='Part Budget', description='Warn above this many 3D part triangles on this garment',
         min=0, default=4000, soft_max=10000)
@@ -590,6 +634,8 @@ def unregister():
     del bpy.types.Mesh.designblender_light_mesh
     del bpy.types.Object.designblender_button_sides
     del bpy.types.Object.designblender_part_budget
+    del bpy.types.Object.designblender_hold_without_stitches
+    del bpy.types.Object.designblender_body_gap
     del bpy.types.Scene.designblender_sansar
     for cls in reversed(_CLASSES):
         bpy.utils.unregister_class(cls)

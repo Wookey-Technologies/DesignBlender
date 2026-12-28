@@ -16,7 +16,7 @@ import numpy as np
 
 import designblender
 from designblender import api
-from designblender.blender import cli, mannequin_tools, state
+from designblender.blender import cli, cli_commands, mannequin_tools, state
 from designblender.export import sansar, sansar_v3_check
 import odd_avatars
 from sansar_file import Cloth
@@ -104,6 +104,13 @@ class CommandTest(unittest.TestCase):
         code, reply = cli.run(["search", "--max-steps", "--json"])
         self.assertEqual(code, 0)
         self.assertEqual(reply["matches"][0]["name"], "max_steps")
+
+    def test_hold_without_stitches_has_an_off_switch(self):
+        command = cli_commands.COMMANDS["export.sansar"]
+        for words, value in (([], None), (["--hold-without-stitches"], True), (["--no-hold-without-stitches"], False)):
+            arguments = cli_commands.parse(command, ["cloth.glb", "-Y", *words])
+            self.assertIs(arguments.get("hold_without_stitches"), value)
+        self.assertIn("--no-hold-without-stitches", cli.run(["help", "export.sansar"])[1])
 
     def test_drape_code_search_links_to_an_explanation(self):
         for code in ("triangle_too_small", "seam_stalled"):
@@ -536,4 +543,10 @@ class LauncherTest(unittest.TestCase):
         garment, = report["garments"]
         self.assertEqual(garment["budget"], 1)
         self.assertEqual((garment["triangles"], report["total"], garment["items"]), (0, 0, []))
+        self.invoke("session", "fit", "export", "jacket.glb", "-Y", "--body-gap-mm", "8", "--hold-without-stitches")
+        for name, gap in (("shirt", None), ("jacket", .008)):
+            cloth = sansar_v3_check.check((self.folder / (name + ".glb")).read_bytes())["extensions"]["SANSAR_cloth"]
+            self.assertEqual({f.get("contactDistance") for f in cloth["fabrics"]}, {gap})
+        self.invoke("session", "fit", "export", "far.glb", "-Y", "--body-gap-mm", "60", status=2)
+        self.assertFalse((self.folder / "far.glb").exists())
         self.assertIn("help", self.invoke("new", "missing", status=2)["problems"][0]["fix"])
