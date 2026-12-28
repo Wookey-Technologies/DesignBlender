@@ -19,6 +19,7 @@ from mathutils.bvhtree import BVHTree
 import numpy as np
 
 from ..core import buttons, colorways, document, layers, meshing, placement
+from ..core.fabric_presets import DEFAULT_ROUGHNESS
 from ..export import sansar, sansar_glb, sansar_v3, texture_bake
 from ..export.sansar import ExportError
 from . import body, colorway_tools, drape_record, sansar_choices, sansar_light, sansar_meshes, sansar_textures, shape_object, state, store
@@ -53,7 +54,7 @@ def _principled_material(name, color):
         mat.node_tree.links.new(bsdf.outputs["BSDF"], output.inputs["Surface"])
     rgba = (*color, 1.0)
     bsdf.inputs["Base Color"].default_value = rgba
-    bsdf.inputs["Roughness"].default_value = 0.8
+    bsdf.inputs["Roughness"].default_value = DEFAULT_ROUGHNESS
     mat.diffuse_color = rgba
     return mat
 
@@ -321,10 +322,12 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
 
     bounds = {}
     looks, warnings, textured = sansar_textures.read(root, garment, mesh.pieces, mesh=mesh, bounds=bounds)
+    # Fabrics with the default finish are joined by color. Another finish needs its own material, but no images.
+    by_fabric = textured or any(look.metallic or not np.isclose(look.roughness, DEFAULT_ROUGHNESS) for look in looks)
     try:
         record, _ = read_body_record(root)
         welded = sansar_v3.prepare(garment, mesh, positions, facing=facing,
-                                  material_sections=textured, body=record)
+                                  material_sections=by_fabric, body=record)
     except sansar_glb.GlbError as error:
         raise ExportError(str(error)) from error
     _check_fasteners(context, garment, welded, facing)
@@ -349,13 +352,16 @@ def export(context, root, filepath, facing=sansar.DEFAULT_FACING,
         except ValueError as error:
             raise ExportError(str(error)) from error
     gltf, binary = _export_render_glb(context, welded, parts, tangents=any(look.has_normal() for look in looks))
-    if atlas is not None:
+    if by_fabric:
         # A single fabric can cover both puckered and plain pieces.
         sections = []
         for i in range(len(welded.materials)):
             indices = np.unique(mesh.triangle_piece[welded.triangle_material == i])
             sections.append(max((looks[j] for j in indices), key=lambda look: (bool(look.details), look.has_normal())))
-        gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
+        if atlas is not None:
+            gltf, binary = texture_bake.embed(gltf, binary, atlas, sections)
+        else:
+            texture_bake.finishes(gltf, sections)
     try:
         data = sansar_v3.finish_glb(
             welded,

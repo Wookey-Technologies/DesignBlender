@@ -68,3 +68,5 @@ PRESETS = {
 }
 GROUPS = {group: tuple(rows) for group, rows in _GROUPS.items()}
 ROUGHNESS = {name: row[-1] for group in _GROUPS.values() for name, row in group.items()}
+# Surface metallic of the presets with a metallic sheen. The others use zero.
+METALLIC = {"Silk Satin": 0.5}

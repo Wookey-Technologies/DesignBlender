@@ -208,6 +208,32 @@ class FabricLookTest(unittest.TestCase):
         self.assertAlmostEqual(settings.fabric_roughness, 0.3)
         self.assertAlmostEqual(settings.fabric_texture_width, 231.7, places=3)
 
+    def test_metallic_field_reads_the_node_and_survives_undo_and_reload(self):
+        settings = bpy.context.scene.designblender_fabric
+        self.assertEqual(settings.fabric_metallic, 0)
+        self.show()
+        look.metallic_input(self.mat()).default_value = 0.62  # set by hand in the Shader Editor
+        text = self.root[store.PROPERTY]
+        self.assertAlmostEqual(settings.fabric_metallic, 0.62)
+        look.refresh(self.root, store.load(self.root))
+        self.assertAlmostEqual(settings.fabric_metallic, 0.62)
+        bpy.ops.ed.undo_push(message="Before metallic")
+        settings.fabric_metallic = 0.25
+        self.assertEqual(self.root[store.PROPERTY], text)
+        self.assertAlmostEqual(look.metallic(self.mat()), 0.25)
+        self.assertEqual(look.metallic(self.mat(self.other.id)), 0)
+        bpy.ops.ed.undo_push(message="Metallic")
+        fabric = self.g.default_fabric
+        for step, wanted in ((bpy.ops.ed.undo, 0.62), (bpy.ops.ed.redo, 0.25)):
+            self.assertEqual(step(), {"FINISHED"})
+            self.assertAlmostEqual(look.metallic(look.material(state.root(bpy.context), fabric)), wanted)
+            self.assertAlmostEqual(bpy.context.scene.designblender_fabric.fabric_metallic, wanted)
+        with tempfile.TemporaryDirectory(dir=".") as folder:
+            path = str(Path(folder, "metal.blend").resolve())
+            bpy.ops.wm.save_as_mainfile(filepath=path)
+            bpy.ops.wm.open_mainfile(filepath=path)
+        self.assertAlmostEqual(bpy.context.scene.designblender_fabric.fabric_metallic, 0.25)
+
     def test_save_reload_keeps_pointers_texture_uv_and_fields(self):
         obj = self.show()
         look.set_image(self.mat(), self.image())
@@ -310,12 +336,13 @@ class FabricLookTest(unittest.TestCase):
         fields = {}
         panel = type("Panel", (), {"layout": Layout(fields)})()
         fabric_panels.DESIGNBLENDER_PT_fabric.draw(panel, bpy.context)
-        for name in ("fabric_color", "fabric_roughness", "fabric_texture", "fabric_texture_width"):
+        for name in ("fabric_color", "fabric_roughness", "fabric_metallic", "fabric_texture", "fabric_texture_width"):
             self.assertFalse(fields[name])
         settings = bpy.context.scene.designblender_fabric
         settings.fabric_texture = str(self.image().session_uid)
         settings.fabric_texture_width = 50
         settings.fabric_roughness = 0.2
+        settings.fabric_metallic = 0.2
         self.assertEqual(len(mat.node_tree.nodes), count)
 
     def test_color_field_applies_when_adopting_another_fabric_material(self):

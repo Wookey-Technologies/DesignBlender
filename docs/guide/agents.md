@@ -143,7 +143,7 @@ piece IDs and indices in this pose. Discard vertex indices after remeshing.
 
 | Operation | Fields after `op` | Effect |
 | --- | --- | --- |
-| `set_fabric` | `preset`, optional fabric ID `fabric` | Apply a preset to that fabric or the default. |
+| `set_fabric` | `preset`, optional fabric ID `fabric` | Apply a preset to that fabric or the default, with its roughness and metallic. |
 | `set_particle_distance` | `distance` | Set the default cloth point spacing. Piece overrides take precedence. |
 | `move_point` | `point`, `position: [x,y]` | Set a corner in local pattern coordinates. |
 | `set_edge_length` | `edge`, `length` | Resize a straight or curved edge. |
