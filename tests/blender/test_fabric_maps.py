@@ -386,7 +386,7 @@ class FabricMapsTest(unittest.TestCase):
             with self.subTest(older=older):
                 if older:
                     del mat[trim_mesh._METALLIC]
-                self.assertEqual(list(trim_mesh.edited(self.root).values()), [mat])
+                self.assertEqual(list(trim_mesh.edited(self.root).values()), [(mat, [False, True])])
                 trim_mesh.refresh(self.root)
                 self.assertAlmostEqual(fabric_look.metallic(mat), .9)
                 # A drag passes through other values, even its own, and Esc returns to the first.
@@ -402,7 +402,7 @@ class FabricMapsTest(unittest.TestCase):
         mat = trim_mesh.find(self.root).data.materials[0]
         self.assertEqual(trim_mesh.edited(self.root), {})
         fabric_look.set_roughness(mat, .2)
-        self.assertEqual(list(trim_mesh.edited(self.root).values()), [mat])
+        self.assertEqual(list(trim_mesh.edited(self.root).values()), [(mat, [True, False])])
         trim_mesh.refresh(self.root)
         self.assertAlmostEqual(fabric_look.roughness(mat), .2)
         for value in (.5, .2, .6):

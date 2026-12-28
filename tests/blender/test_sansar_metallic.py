@@ -226,6 +226,39 @@ class SansarMetallicTest(unittest.TestCase):
                 found.append(np.unique(self.on_cloth(0)[:, 2]).tolist())
         self.assertEqual(found, [[0], [153]])
 
+    def piping_in_each_colorway(self, change):
+        """Export matte and satin colorways after `change` edits the trim. Return the piping's finishes."""
+        from designblender.blender import trim_mesh
+        from designblender.core import trims
+
+        trims.add_trim(self.g, [self.front.outline[0].id], kind='piping', width=.02, color=(0, 1, 0))
+        store.save(self.root, self.g)
+        bpy.ops.designblender.colorway(action='ADD', name='Satin')
+        satin = colorway_look.isolate(self.root, self.g.default_fabric)
+        fabric_look.set_roughness(satin, .4)
+        fabric_look.set_metallic(satin, .6)
+        trim_mesh.refresh(self.root)  # the trim on display is satin
+        change(trim_mesh.find(self.root).material_slots[0].material)
+        found = []
+        with tempfile.TemporaryDirectory() as folder:
+            sansar_export.export_colorways(bpy.context, self.root, str(Path(folder, 'a.glb')), 'ALL', texture_size=1024)
+            for path in sorted(Path(folder).glob('*.glb')):
+                self.gltf, self.binary = sansar_glb.read_glb(path.read_bytes())
+                pbr = self.gltf['materials'][0]['pbrMetallicRoughness']
+                color, packed = self.pixels(pbr['baseColorTexture']), self.pixels(pbr['metallicRoughnessTexture'])
+                piping = (color[..., 1] == 255) & (color[..., 0] == 0)
+                self.assertGreater(piping.sum(), 200)
+                found.append(np.unique(packed[piping][:, 1:3], axis=0).tolist())
+        return found
+
+    def test_edited_trim_roughness_keeps_each_colorways_metallic(self):
+        found = self.piping_in_each_colorway(lambda mat: fabric_look.set_roughness(mat, .2))
+        self.assertEqual(found, [[[51, 0]], [[51, 153]]])
+
+    def test_edited_trim_metallic_keeps_each_colorways_roughness(self):
+        found = self.piping_in_each_colorway(lambda mat: fabric_look.set_metallic(mat, .8))
+        self.assertEqual(found, [[[204, 204]], [[102, 204]]])
+
     def test_linked_metallic_is_left_out_with_a_warning(self):
         tree = self.mats[0].node_tree
         value = tree.nodes.new('ShaderNodeValue')

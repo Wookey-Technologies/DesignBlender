@@ -124,7 +124,10 @@ def _copied(mat, source, key):
 
 
 def edited(root):
-    """Trim materials that were replaced, or had Roughness or Metallic changed by hand."""
+    """Trim materials with a finish of their own, and whether that covers Roughness and Metallic.
+
+    A replaced material keeps both. In a generated one, only a value changed by hand counts.
+    """
     materials, obj = dict(root.get(_MATERIALS, {})), find(root)
     if obj:
         materials.update((key, slot.material) for key, slot in zip(obj.data.get(_SLOTS, ()), obj.material_slots)
@@ -132,9 +135,12 @@ def edited(root):
     result = {}
     for sid, mat in materials.items():
         fid = sid.partition('.')[2]
-        if mat and (mat.get('designblender_trim_fabric') != fid
-                    or any(read(mat) != _copied(mat, _source_material(root, fid), key) for key, read, _ in _FINISH)):
-            result[sid] = mat
+        if not mat:
+            continue
+        own = [mat.get('designblender_trim_fabric') != fid
+               or read(mat) != _copied(mat, _source_material(root, fid), key) for key, read, _ in _FINISH]
+        if any(own):
+            result[sid] = mat, own
     return result
 
 
